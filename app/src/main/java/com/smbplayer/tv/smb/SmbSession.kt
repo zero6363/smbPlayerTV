@@ -584,8 +584,14 @@ class SmbSession(private val server: SmbServer) : Closeable {
 /**
  * 一个已打开的远程文件读句柄，支持按任意偏移开始读。
  *
- * [openAt] 会先关闭上一次的句柄；smbj 的 `FileInputStream.skip()` 只调整本地偏移，
- * 不产生网络请求，因此定位是「零成本」的。
+ * [openAt] 打开一次句柄（SMB Create 网络往返），之后：
+ * - [read]：走 smbj `FileInputStream`，内部有 buf + 异步预读（nextResponse），
+ *   顺序播放性能最好——**不要**用裸随机读替代它，否则每块都同步等一次网络往返会卡。
+ * - [reposition]：seek 时把流挪到绝对偏移。smbj 的 `skip()` 只改本地偏移、不发网络请求，
+ *   所以不重新 openFile 就能零握手定位。
+ *
+ * TS 视频的 seek 靠二分查找 PCR，一次 seek 要几十次定位——seek 时反复 openFile 才是卡顿
+ * 和「快进跳回起点」的根源。字幕这类小文件仍是 [openAt] + [read] 整体读取。
  */
 class SmbReadHandle(
     private val session: SmbSession,
@@ -648,15 +654,41 @@ class SmbReadHandle(
         stream = st
 
         fileLength = f.length
-        position = startPosition
-        if (startPosition > 0) {
-            var remainingSkip = startPosition
-            while (remainingSkip > 0) {
-                val skipped = st.skip(remainingSkip)
-                if (skipped <= 0) break
-                remainingSkip -= skipped
-            }
+        seekStream(st, startPosition)
+    }
+
+    /**
+     * 把新 stream 的本地偏移挪到 [target]。
+     *
+     * 新建的 FileInputStream 没有预读缓冲，此时 `skip()` 只是 `offset += target`，
+     * 纯本地计算、零网络请求，往前往后都安全。（有缓冲时往回 skip 会算出负的
+     * 缓冲区下标，所以定位一律用「新 stream + skip」，不在旧 stream 上 skip。）
+     */
+    private fun seekStream(st: InputStream, target: Long) {
+        position = target
+        if (target <= 0L) return
+        var remainingSkip = target
+        while (remainingSkip > 0) {
+            val skipped = st.skip(remainingSkip)
+            if (skipped <= 0) break
+            remainingSkip -= skipped
         }
+    }
+
+    /**
+     * seek 到绝对偏移，不重新 openFile（零 SMB 握手）。
+     *
+     * 丢弃旧 stream 后从同一 file 句柄新建一个再定位——`getInputStream()` 只是
+     * 构造对象，`skip()` 在无缓冲的新 stream 上只改本地偏移，都不发网络请求。
+     * 保留 file 句柄本身的异步预读能力供随后的 [read] 使用。
+     */
+    @Throws(IOException::class)
+    fun reposition(target: Long) {
+        val f = file ?: throw IOException("文件未打开：$path")
+        runCatching { stream?.close() }
+        val st = f.getInputStream()
+        stream = st
+        seekStream(st, target)
     }
 
     @Throws(IOException::class)
@@ -666,6 +698,9 @@ class SmbReadHandle(
         if (n > 0) position += n
         return n
     }
+
+    /** 底层文件句柄是否已打开 */
+    val isOpen: Boolean get() = file != null
 
     override fun close() = cleanup()
 

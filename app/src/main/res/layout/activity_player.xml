@@ -4,8 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/player_background"
-    android:focusable="true"
-    android:keepScreenOn="true">
+    android:focusable="true">
 
     <androidx.media3.ui.PlayerView
         android:id="@+id/player_view"

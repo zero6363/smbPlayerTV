@@ -17,6 +17,14 @@ object Changelog {
 
     val releases: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "1.14-tv",
+            date = "2026-12-20",
+            lines = listOf(
+                "修复 TS 视频快进跳回起点：TS 无索引、靠二分查找 PCR 定位，一次快进要几十次定位；原实现每次定位都重新打开 SMB 连接，卡住后 seek 失败退回起点。改为复用同一文件句柄零握手定位，快进/断点续播稳定",
+                "修复暂停后电视不锁屏休眠：播放页原来写死屏幕常亮，暂停也不释放。改为按播放意图动态控制：播放/缓冲时常亮，主动暂停或播完停住后交还系统休眠，电视按设置超时自动锁屏",
+            ),
+        ),
+        ChangelogEntry(
             version = "1.13-tv",
             date = "2026-11-25",
             lines = listOf(

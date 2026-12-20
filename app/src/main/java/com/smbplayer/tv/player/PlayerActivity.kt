@@ -220,7 +220,9 @@ class PlayerActivity : AppCompatActivity() {
             if (playbackState == Player.STATE_ENDED) {
                 // 播放到结尾：先把当前视频记成「已看完」，进度线才会走到底
                 markCurrentCompleted()
-                playNext(fromUser = false)
+                // 没有下一集就停在这集：交还系统休眠（有下一集时 playAt 会把 playWhenReady
+                // 重新置 true，上面的 onPlayWhenReadyChanged 会恢复常亮，不受这里影响）
+                if (!playNext(fromUser = false)) binding.root.keepScreenOn = false
             }
             updateControls()
             if (playbackState == Player.STATE_READY) scheduleHideControls()
@@ -229,6 +231,14 @@ class PlayerActivity : AppCompatActivity() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             updateControls()
             if (isPlaying) scheduleHideControls()
+        }
+
+        /**
+         * 屏幕常亮跟随「播放意图」而非 isPlaying：缓冲 / seek 时 isPlaying 会短暂为 false，
+         * 用它会让播放中意外熄屏。只有用户主动暂停（playWhenReady=false）才交还系统休眠。
+         */
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            binding.root.keepScreenOn = playWhenReady
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -867,6 +877,9 @@ class PlayerActivity : AppCompatActivity() {
         p.addListener(playerListener)
         binding.playerView.player = p
         player = p
+        // 注册监听时不会补发已有的 playWhenReady，手动同步一次初值，
+        // 否则初始状态可能停留在布局默认的「不常亮」，播放中被系统休眠。
+        binding.root.keepScreenOn = p.playWhenReady
     }
 
     private fun setupControls() {
